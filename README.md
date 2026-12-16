@@ -24,7 +24,7 @@ O PPGEE-Lucy é um fork do `lucyLattes`[![DOI](https://zenodo.org/badge/DOI/10.5
 ## Instalação no Linux
 
 1. Faça o Download do PPGEE-Lucy. 
-Download aqui: [https://github.com/rencmbr/lucylattes/](https://github.com/rencmbr/lucylattes/). Vá na opção "Code". Se você trabalha com o git, escolha a opção "Clone". Se não for este o caso, escolha a opção `.zip` para fazer o download dos arquivos.
+Download aqui: [https://github.com/rencmbr/PPGEE-Lucy/](https://github.com/rencmbr/PPGEE-Lucy/). Vá na opção "Code". Se você trabalha com o git, escolha a opção "Clone". Se não for este o caso, escolha a opção `.zip` para fazer o download dos arquivos.
 
 2. Se a opção foi o .zip, descompacte o arquivo em um diretório de sua preferência. 
 
