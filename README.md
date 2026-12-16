@@ -121,37 +121,84 @@ Onde:
 - run_html_report indica, caso igual a 1, que o relatório html original do script lucylattes deve ser gerado;
 - run_authors_classification indica, caso igual a 1, que a classificação dos autores de artigos (se docentes, discentes, pós-docs ou egressos) deve ser gerada;
 - authors_classification_year é o ano que deve ser usado para a classificação dos autores de artigos. Isto é necessário porque classificação dos autores depende do ano (um discente neste ano pode se transformar em um egresso no ano seguinte, por exemplo).
-- run_credenciamento indica, caso igual a 1, que o algoritmo de credenciamento de docentes do PPGEE deve ser executado. Nesse caso, a faixa de anos utilizada para o credenciamento será buscada no arquivo config_tk.txt (ano inicial e ano final). Por exemplo, ao executar o algoritmo de credenciamento no início de 2024, a faixa de anos deve ser dos quatro anos anteriores, isto é, ano inicial:2020 e ano final:2023. Para rodar o algoritmo no meio de 2024, a faixa de anos deve ser dos tres anos anteriores mais o ano atual, isto é, ano inicial:2021 e ano final:2024.
+- run_credenciamento indica, caso igual a 1, que o algoritmo de credenciamento de docentes do PPGEE (conforme a **Resolução 01/2026**) deve ser executado. Nesse caso, a faixa de anos utilizada para o credenciamento será buscada no arquivo `config_tk.txt` (`ano inicial` e `ano final`). Segundo o Art. 6° da Resolução 01/2026, o credenciamento é realizado anualmente no início de cada ano considerando os quatro anos calendário anteriores (`ano-4` até `ano-1`). Por exemplo, para a avaliação no início de 2025, utiliza-se `ano inicial:2021` e `ano final:2024`.
 - run_confere_dados indica, caso igual a 1, que o processo de credenciamento não será executado normalmente (isto é, com as informações extraídas dos arquivos Lattes), mas a partir de um arquivo com a produção do período que sofreu verificação manual pelos docentes, para identificar e corrigir inconsistências na obtenção dos dados.
 - run_bolsas indica, caso igual a 1, que o algoritmo de pontuação dos docentes para efeito de alocação de bolsas (cálculo dos delta PAD), será executado.
 
+## Credenciamento Docente (Resolução 01/2026)
+
+O módulo `ppgee_resources/credenciamentoppgee.py` implementa os critérios da **Resolução 01/2026 do PPGEE-UFMG** (disponível em `ppgee_data/Resolucao_01_2026_credenciamento_assinado.pdf`), que substitui a Resolução 04/2024:
+
+- **Artigos em periódicos (Art. 2°, item 1)**: são contabilizados apenas os artigos publicados na faixa de 4 anos calendário configurada em periódicos com **fator de impacto JCR (Journal Citation Reports) mais recente igual ou superior a 1,5**. A classificação Qualis não é mais utilizada no credenciamento.
+- **Patentes concedidas (Art. 2°, item 2)**: são contabilizadas todas as patentes concedidas nos 4 anos calendário da janela de avaliação.
+- **Índice `pd` (Art. 3°)**: para cada docente candidato, sendo $n$ a soma do número de artigos elegíveis (JCR ≥ 1,5) e patentes concedidas, e $nd_i$ o número de autores da $i$-ésima produção que pertencem à lista atual de docentes candidatos, calcula-se:
+
+$$pd = \sum_{i=1}^{n} \frac{1}{nd_i}$$
+
+  O cálculo é feito com aritmética racional exata (`fractions.Fraction`) para evitar erros de arredondamento em ponto flutuante na fronteira do limiar (por exemplo, $6 \times \frac{1}{3} = 2{,}0$).
+- **Limiar e processo iterativo (Art. 4° e Art. 5°)**: a lista de candidatos é ordenada de forma decrescente por `pd`; enquanto o menor `pd` for inferior ao limiar **2,0**, os docentes com o menor valor `pd` são removidos da lista e os índices `pd` dos remanescentes são recalculados (pois $nd_i$ pode diminuir).
+- **Compatibilidade com regras anteriores**: o script antigo de credenciamento (Resolução 04/2024, baseado em Qualis A1–A4 + JCR ≥ 1,5 e indicador `PPQ`) foi preservado em `ppgee_resources/credenciamentoppgee_old.py`.
+
+## Como obter os arquivos de JCR atualizados (Portal de Periódicos da CAPES)
+
+Como o JCR (Journal Impact Factor — JIF) é uma base proprietária da Clarivate, os dados atualizados devem ser exportados manualmente pelo **Portal de Periódicos da CAPES** e salvos em `jcr_qualis/jcr_2025/`:
+
+1. Acesse o [Portal de Periódicos da CAPES](https://www.periodicos.capes.gov.br/) e faça login pelo **Acesso CAFe** selecionando a **UFMG**.
+2. No menu principal, vá em **Acervo → Lista de bases** (ou filtre a busca por **Bases**) e pesquise por **Journal Citation Reports** (`JCR`).
+3. Acesse a base **Journal Citation Reports (Clarivate)**.
+4. Clique em **Browse Journals** (ou **Browse Categories**) e utilize o painel lateral **Filter**:
+   - Em **JCR Year**, selecione o ano mais recente disponível (ex.: `2025`).
+   - Em **Category**, selecione as categorias de interesse do PPGEE (ex.: *Engineering, Electrical & Electronic*, *Automation & Control Systems*, *Telecommunications*, *Computer Science, Artificial Intelligence*, *Energy & Fuels*, *Multidisciplinary Sciences*, etc.) e clique em **Apply**.
+   - *(Dica)* Como apenas periódicos com JIF ≥ 1,5 pontuam no credenciamento, você pode aplicar o filtro **JIF ≥ 1.5** nas categorias complementares para incluir mais categorias por exportação sem perder periódicos elegíveis.
+5. No canto superior direito da tabela, clique em **Export** e selecione **CSV**.
+6. Salve todos os arquivos CSV exportados dentro da pasta `jcr_qualis/jcr_2025/`.
+
+> **Atenção ao limite de 600 registros por arquivo:** a interface web do JCR da Clarivate limita cada exportação a **no máximo 600 periódicos por arquivo CSV**, não permitindo baixar a base inteira de uma só vez. Se a combinação de categorias selecionadas ultrapassar 600 periódicos, a exportação será truncada (cortando os periódicos de menor JIF). Por isso, divida as exportações em vários CSVs menores (por grupos de categorias) e salve todos em `jcr_qualis/jcr_2025/`.
+
+A função `carrega_tabela_jcr()` de `ppgee_resources/credenciamentoppgee.py` lê automaticamente **todos os arquivos `.csv`/`.xlsx` dentro de `jcr_qualis/jcr_2025/`**, consolida os valores por `ISSN` e `eISSN` (com normalização de 8 dígitos), trata automaticamente as linhas de metadados no topo, a vírgula extra no fim das linhas e o rodapé de copyright da Clarivate.
+
+Para conferir rapidamente quais categorias já estão cobertas pelos CSVs baixados, você também pode executar isoladamente o utilitário:
+
+```bash
+python3 ppgee_resources/lista_categorias_jcr.py
+```
+
 ## Arquivos de dados:
 
-- O LucyLattes utiliza arquivos com a classificação Qualis dos periódicos. Esses arquivos estão localizados no diretório jcr_qualis. O arquivo que deve ser usado no PPGEE (configurado no arquivo config_tk.txt) é o qualis_todasareas_periodicos_2020.csv. Para periodicos que não possuem classificação no Qualis, é utilizado o fator de impacto (JCR) obtido no arquivo jcr_factor.csv, localizado no mesmo diretório. Note-se que nesse arquivo a maioria dos periódicos está com JCR igual a -99, indicando que, ou que o periódico não possui JCR, ou que ele não foi coletado. O valor do JCR, de fato, só será utilizado caso o periódico não tenha sido classificado no Qualis. 
-- O PPGEE-Lucy utiliza os arquivos gerados pelos scripts do `lucylattes` e que são armazenados no diretório csv_producao. Ao rodar o app_ppgeelucy.py esses arquivos são automaticamente gerados a partir dos currículos Lattes armazenados no diretório xml_zip.
+- **Base JCR para credenciamento (`jcr_qualis/jcr_2025/`)**: diretório contendo os arquivos CSV exportados do Clarivate JCR (ver seção anterior). É a fonte padrão utilizada pelo novo script de credenciamento (`credenciamentoppgee.py`). A função `credenciamento_ppgee(jcr_file=...)` também aceita um arquivo único (como `jcr_qualis/jcr_factor.csv`), mantendo compatibilidade com bases legadas.
+- **Qualis e JCR legados (`jcr_qualis/`)**: o `lucyLattes` original e o script de alocação de bolsas (`bolsasppgee.py`) continuam utilizando `qualis_todasareas_periodicos_2020.csv` (configurado em `config_tk.txt`) e `jcr_factor.csv`.
+- **Produção extraída (`csv_producao/`)**: o PPGEE-Lucy utiliza os arquivos gerados pelos scripts do `lucylattes` e armazenados em `csv_producao`. Ao rodar `app_ppgeelucy.py`, esses arquivos são gerados automaticamente a partir dos currículos Lattes em `xml_zip`.
 
-Além desses arquivos, o PPGEE-Lucy utiliza os seguintes arquivos de dados, localizados no diretório ppgee_data, que têm o formato .csv . **Importante notar que todos os arquivos possuem uma primeira linha de cabeçalhos, contendo os rótulos das colunas, cujos nomes devem ser respeitados - ver mais abrindo os arquivos:**
+Além desses arquivos, o PPGEE-Lucy utiliza os seguintes arquivos em `ppgee_data/`:
 
-- Discentes-PPGEE-ano.csv : arquivo csv com os discentes do PPGEE no ano específico - por exemplo Discentes-PPGEE-2020.csv para o ano de 2020 e Discentes-PPGEE-2024.csv para o ano de 2024. Formato do arquivo: arquivo de texto, com os nomes do discente, nivel (M/D), número de matrícula e nome do orientador separados por virgula e cada par de discente/orientador separado do seguinte por fim-de-linha. Cabeçalhos das colunas: "FULL_NAME", "NIVEL", "MATRICULA" e "ORIENTADOR". Caso um discente tenha mais de uma forma como o nome aparece nas publicacoes, basta incluir na lista as varias formas. 
-- Egressos-PPGEE-ano.csv: arquivo csv com os egressos do PPGEE: por exemplo Egressos-PPGEE-2023.csv, que contém os egressos do ano de 2023 e, pelo menos, dos cinco anos anteriores (2018 a 2022). Na realidade, podem ser incluidos todos os egressos, desde o início de funcionamento do programa. Formato do arquivo: arquivo de texto, com o nome do egresso, Nível (se Mestrado ou Doutorado), nome do orientador e data de defesa (formato dd/mm/yy), separados por virgula. Cabeçalhos das colunas: "FULL_NAME", "NIVEL", "ORIENTADOR" e "DEFESA". Caso um egresso tenha mais de uma forma como o nome aparece nas publicacoes, basta incluir na lista as varias formas, uma em cada linha.
-- Docentes-PPGEE-NomesAlternativos.csv: Arquivo csv com nomes alternativos para os docentes do PPGEE. Os nomes "oficiais", completos, dos docentes são gerados a partir da leitura dos currículos Lattes presentes no diretório xml_zip. Porém, existem situações (como, por exemplo, o caso em que o docente tem o sobrenome "FILHO", ou então "JUNIOR") em que versões alternativas dos nomes devem ser utilizadas. Nesse caso, basta incluir as versões (uma em cada linha) nesse arquivo. Cabeçalho da coluna: "NAME".
-- Posdoc-PPGEE-ano.csv: arquivo csv com os pos-docs do PPGEE no ano específico - por exemplo Posdoc-PPGEE-2023.csv para o ano de 2023. Formato do arquivo: arquivo de texto, com os nomes do posdoc, nível (P), número de matrícula, nome do orientador e data de defesa do doutorado,  separados por virgula e cada par de posdoc/orientador separado do seguinte por fim-de-linha. Cabeçalhos das colunas: "FULL_NAME", "NIVEL", "MATRICULA", "ORIENTADOR" e "DEFESA".  Caso um posdoc tenha mais de uma forma como o nome aparece nas publicacoes, basta incluir na lista as varias formas.
-- Defesas_PPGEE-ano.csv: arquivo csv com as defesas que ocorreram no PPGEE no ano específico - por exemplo, Defesas-PPGEE-2024.csv para o ano de 2024. Formato do arquivo: arquivo de texto com o nome do aluno, Nivel (Doutorado(D ou P, caso o doutor continue no programa como pos-doc) ou Mestrado (M)), número de matricula, data de defesa, orientador e mais 3 campos com os nomes de possiveis coorientadores.(no caso dos coorientadores, caso o trabalho não possua, o campo é preenchido com o texto FALSO). A última coluna indica, caso igual a 'S' que a versão final do trabalho foi entregue e, caso igual a 'N' que ela não foi entregue. Cabeçalho das colunas: "FULL_NAME", "NIVEL", "MATRICULA", "DEFESA", "ORIENTADOR", "COORIENTADOR 1", "COORIENTADOR 2", "COORIENTADOR 3" e "TEXTO FINAL"
+- `Resolucao_01_2026_credenciamento_assinado.pdf`: cópia da Resolução 01/2026 do PPGEE-UFMG que define os critérios vigentes de credenciamento docente.
+- **Arquivos `.csv` de dados do programa** (**importante: todos possuem uma primeira linha de cabeçalhos cujos nomes devem ser respeitados**):
+  - `Discentes-PPGEE-ano.csv`: discentes do PPGEE no ano específico (ex.: `Discentes-PPGEE-2024.csv`). Cabeçalhos: `"FULL_NAME"`, `"NIVEL"` (M/D), `"MATRICULA"` e `"ORIENTADOR"`. Caso um discente tenha mais de uma forma de nome nas publicações, inclua todas as variações.
+  - `Egressos-PPGEE-ano.csv`: egressos do PPGEE (ano específico e pelo menos os cinco anos anteriores). Cabeçalhos: `"FULL_NAME"`, `"NIVEL"`, `"ORIENTADOR"` e `"DEFESA"` (`dd/mm/yy`).
+  - `Docentes-PPGEE-NomesAlternativos.csv`: nomes alternativos para docentes do PPGEE (ex.: sobrenomes com `FILHO`, `JUNIOR`, etc.). Cabeçalho: `"NAME"`.
+  - `Posdoc-PPGEE-ano.csv`: pós-docs do PPGEE no ano específico. Cabeçalhos: `"FULL_NAME"`, `"NIVEL"` (P), `"MATRICULA"`, `"ORIENTADOR"` e `"DEFESA"`.
+  - `Defesas-PPGEE-ano.csv`: defesas ocorridas no ano específico (ex.: `Defesas-PPGEE-2024.csv`). Cabeçalhos: `"FULL_NAME"`, `"NIVEL"` (D, P ou M), `"MATRICULA"`, `"DEFESA"`, `"ORIENTADOR"`, `"COORIENTADOR 1"`, `"COORIENTADOR 2"`, `"COORIENTADOR 3"` (`FALSO` se inexistente) e `"TEXTO FINAL"` (`S` ou `N`).
 
-## Arquivos de saida:
+## Arquivos de saída:
 
-- Os arquivos no diretório csv_producao podem ser usados diretamente para análise da produção do programa;
-- Os arquivos no diretório relatorio contêm uma síntese da produção do programa. Abra o arquivo relatorio_producao.html com um navegador para visualizar;
-- Os arquivos artigosclassificados-PPGEE-ano.xlsx e eventosclassificados-PPGEE-ano.xlsx, no diretório ppgee_out/classificaautores/, contêm a classificação (se docentes, discentes, egressos ou posdoc) dos autores dos artigos em periódicos ou em eventos publicados no ano específico.
-- Os arquivos docentesi.xlsx, com i variando de 0 até o índice da última iteração do algoritmo de credenciamento do PPGEE, estão localizados na pasta ppgee_out/credenciamento/: - docentes0.xlsx contém os docentes do programa, ordenados pelo indicador PPQ, utilizado no credenciamento docente do PPGEE, com todos os docentes candidatos ao credenciamento. docentes1.xlsx contém os docentes do programa, excluídos os de menor PPQ, também ordenados pelo indicador PPQ. Os próximos arquivos são resultado das iterações subsequentes que continuam a eliminar os docentes de menor PPQ até que, na última iteração, todos os docentes presentes tenham PPQ maior ou igual ao ppq_minimo, que é igual a 2.
-- Na mesma pasta está o arquivo docentes_colaboradores.xlsx, com a listagem dos docentes que não atingiram o ppq_minimo para credenciamento, ordenados do maior para o menor ppq. Esta listagem pode ser utilizada para definir os docentes que participarão do programa como colaboradores.
-- Também na pasta ppgee_out/credenciamento/ estão presentes os arquivos artigosi.xlsx e patentesi.xlsx, com i variando de 0 até o índice da última iteração do algoritmo de credenciamento do PPGEE. Nesses arquivos estão incluídos, para os artigos usados na classificação dos docentes, entre outros dados, as classificações Qualis dos periódicos onde foram publicados e o número de docentes candidatos ao credenciamento que participaram daquela publicação. Para as patentes, entre outros dados, o ano e data de concessão das patentes, título e autores das patentes, e o número de docentes candidatos ao credenciamento que são autores daquela patente.
-- O arquivo PAD_docentesano.xlsx no diretório ppgee_out/pad_bolsas/ contém os docentes do programa com os dados de sua pontuação para alocação de bolsas no ano, incluindo a pontuação referente às defesas de seus alunos, artigos publicados em periódicos, concessão de patentes e livros, além da pontuação total (delta PAD) obtida no ano. No mesmo diretório estão os arquivos artigosanos.xlsx, livrosano.xlsx e patentesano.xlsx que consolidam os dados que foram utilizados para o cômputo das pontuações.
+- **`csv_producao/`**: arquivos CSV intermediários com a produção extraída dos currículos Lattes;
+- **`relatorio/`**: síntese da produção gerada pelo `lucylattes` original (`relatorio_producao.html`, CSVs e figuras);
+- **`ppgee_out/classificaautores/`**: `artigosclassificados-PPGEE-ano.xlsx` e `eventosclassificados-PPGEE-ano.xlsx`, contendo a classificação dos autores (docentes, discentes, egressos ou pós-docs) das publicações do ano específico;
+- **`ppgee_out/credenciamento/`**: resultados do algoritmo iterativo de credenciamento docente (Resolução 01/2026):
+  - `docentes0.xlsx` até `docentesi.xlsx`: docentes candidatos em cada iteração, ordenados de forma decrescente pelo índice **`PD`** (com detalhamento em `PD`, `PD_ARTIGOS` e `PD_PATENTES`). Na última iteração, todos os docentes remanescentes possuem `PD >= 2`.
+  - `docentes_colaboradores.xlsx`: listagem dos docentes que não atingiram o limiar `PD >= 2`, ordenados do maior para o menor `PD`, podendo ser utilizada para definição dos docentes colaboradores.
+  - `artigos0.xlsx` até `artigosi.xlsx`: artigos dos docentes candidatos na faixa de anos, contendo `FULL_NAME`, `TITLE`, `YEAR`, `DOI`, `JOURNAL`, `ISSN`, `JCR` (atualizado a partir de `jcr_qualis/jcr_2025/`), `CONTABILIZADO` (`True`/`False` indicando `JCR >= 1,5`), `NUM_DOCENTES` ($nd_i$) e `AUTHOR`.
+  - `patentes0.xlsx` até `patentesi.xlsx`: patentes concedidas no período, com país, datas de depósito e concessão, número de docentes candidatos autores ($nd_i$) e lista de autores.
+  - `periodicos_sem_jcr.xlsx`: listagem consolidada de todos os periódicos que receberam publicações no período mas **não possuem JCR válido** nos CSVs utilizados (`ISSN`, `JOURNAL`, `SITUACAO_JCR`, `PUBS_DOCENTES` e `ARTIGOS_UNICOS`), útil para auditoria e para identificar categorias adicionais a exportar do JCR.
+  - `periodicos_jcr_inferior.xlsx`: listagem dos periódicos com publicações no período que possuem JCR cadastrado, porém **inferior a 1,5** (`ISSN`, `JOURNAL`, `JCR`, `PUBS_DOCENTES` e `ARTIGOS_UNICOS`).
+  - `categorias_jcr.xlsx`: registro das categorias WoS/JCR cobertas pelos CSVs utilizados na rodada, dividido em duas abas: `Categorias_Consolidadas` (`CATEGORIA`, `QTD_ARQUIVOS`, `ARQUIVOS`) e `Por_Arquivo` (`ARQUIVO`, `ORIGEM`, `CATEGORIA`).
+- **`ppgee_out/pad_bolsas/`**: `PAD_docentesano.xlsx` (pontuação delta PAD para alocação de bolsas: defesas, artigos, patentes, livros e total) e os arquivos de apoio `artigosano.xlsx`, `livrosano.xlsx` e `patentesano.xlsx`.
 
 ## Observações:
 
-- No PPGEE-Lucy ainda há a possibilidade de rodar o `lucylattes` original. Basta executar, com o python3, o aplicativo app_lucy-Lattes,py ao invés do app_ppgeelucy.py. Maiores detalhes sobre o app_lucylattes, ver a documentação no site original do `lucylattes` - https://github.com/rafatieppo/lucylattes ;
-- Os arquivos do PPGEE-Lucy estão bem separados dos arquivos do `lucylattes` original. Código de funções no diretório ppgee_resources (os do `lucylattes`estão no diretório resources) e arquivos de dados e saída de resultados nos diretórios ppgee_data e ppgee_out. Os arquivos app_ppgeelucy.py e ppgeelucy.py, presentes no diretório de instalação do PPGEE-Lucy, não interferem nos arquivos originais do `lucylattes`também presentes neste diretório (app_lucyLattes.py, lucyLattes.py)
+- No PPGEE-Lucy ainda há a possibilidade de rodar o `lucylattes` original. Basta executar, com o `python3`, o aplicativo `app_lucyLattes.py` ao invés do `app_ppgeelucy.py`. Maiores detalhes na documentação original do `lucylattes`: https://github.com/rafatieppo/lucylattes ;
+- Os arquivos do PPGEE-Lucy estão bem separados dos arquivos do `lucylattes` original: código de funções em `ppgee_resources/` (os do `lucylattes` estão em `resources/`) e arquivos de dados e saída em `ppgee_data/` e `ppgee_out/`. Os arquivos `app_ppgeelucy.py` e `ppgeelucy.py` não interferem nos originais (`app_lucyLattes.py`, `lucyLattes.py`).
+- O script anterior de credenciamento (Resolução 04/2024) está mantido em `ppgee_resources/credenciamentoppgee_old.py` para compatibilidade histórica.
 
 ## A fazer:
 
