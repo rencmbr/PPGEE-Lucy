@@ -92,8 +92,8 @@ Se a instalação estiver correta, o programa iniciará sua execução e, ao seu
 ## Configurações:
 
 1. As configurações originais para a execução do `lucylattes`estão no arquivo `config_tk.txt`. Estas configurações continuam a ser utilizadas pelo PPGEE-lucy e podem ser modificadas editando o arquivo. As linhas do arquivo devem ser mantidas na ordem em que se encontram e são as seguintes:
-- ano inicial:2020
-- ano final:2023
+- ano inicial:2023
+- ano final:2026
 - qualis:qualis_todasareas_periodicos_2020.csv
 - pg:Programa de Pós Graduação em Engenharia Elétrica - UFMG
 - apagar csv_producao:0
@@ -108,20 +108,20 @@ Onde:
 - calcular indcapes indica, caso igual a 1, que os indicadores da capes devem ser calculados. Na realidade, esses indicadores ainda estão em fase de testes, não são calculados pelo lucylattes;
 - calcular hwebsci indica, caso igual a 1, que o "índice h" deve ser calculado.
 
-2. As configurações para o PPGEE-Lucy estão no arquivo `config_ppgee.txt'. Assim como no caso anterior, as linhas do arquivo devem ser mantidas na ordem em que se encontram e são as seguintes:
+2. As configurações para o PPGEE-Lucy estão no arquivo `config_ppgee.txt`. Assim como no caso anterior, as linhas do arquivo devem ser mantidas na ordem em que se encontram e são as seguintes:
 
 - run_html_report: 1
-- run_authors_classification: 1
-- authors_classification_year: 2024
+- run_authors_classification: 0
+- authors_classification_year: 2026
 - run_credenciamento: 1
 - run_confere_dados: 0
-- run_bolsas: 1
+- run_bolsas: 0
 
 Onde:
 - run_html_report indica, caso igual a 1, que o relatório html original do script lucylattes deve ser gerado;
 - run_authors_classification indica, caso igual a 1, que a classificação dos autores de artigos (se docentes, discentes, pós-docs ou egressos) deve ser gerada;
-- authors_classification_year é o ano que deve ser usado para a classificação dos autores de artigos. Isto é necessário porque classificação dos autores depende do ano (um discente neste ano pode se transformar em um egresso no ano seguinte, por exemplo).
-- run_credenciamento indica, caso igual a 1, que o algoritmo de credenciamento de docentes do PPGEE (conforme a **Resolução 01/2026**) deve ser executado. Nesse caso, a faixa de anos utilizada para o credenciamento será buscada no arquivo `config_tk.txt` (`ano inicial` e `ano final`). Segundo o Art. 6° da Resolução 01/2026, o credenciamento é realizado anualmente no início de cada ano considerando os quatro anos calendário anteriores (`ano-4` até `ano-1`). Por exemplo, para a avaliação no início de 2025, utiliza-se `ano inicial:2021` e `ano final:2024`.
+- authors_classification_year é o ano que deve ser usado para a classificação dos autores de artigos e cálculo de bolsas (delta PAD). Isto é necessário porque a classificação dos autores depende do ano (um discente neste ano pode se transformar em um egresso no ano seguinte, por exemplo).
+- run_credenciamento indica, caso igual a 1, que o algoritmo de credenciamento de docentes do PPGEE (conforme a **Resolução 01/2026**) deve ser executado. Nesse caso, a faixa de anos utilizada para o credenciamento será buscada no arquivo `config_tk.txt` (`ano inicial` e `ano final`). Segundo o Art. 6° da Resolução 01/2026, o credenciamento é realizado anualmente no início de cada ano considerando os quatro anos calendário anteriores (`ano-4` até `ano-1`). Por exemplo, para a avaliação no início de 2027, utiliza-se `ano inicial:2023` e `ano final:2026`.
 - run_confere_dados indica, caso igual a 1, que o processo de credenciamento não será executado normalmente (isto é, com as informações extraídas dos arquivos Lattes), mas a partir de um arquivo com a produção do período que sofreu verificação manual pelos docentes, para identificar e corrigir inconsistências na obtenção dos dados.
 - run_bolsas indica, caso igual a 1, que o algoritmo de pontuação dos docentes para efeito de alocação de bolsas (cálculo dos delta PAD), será executado.
 
@@ -208,7 +208,7 @@ Resultados do algoritmo iterativo de credenciamento docente (Resolução 01/2026
 - `patentes0.xlsx` até `patentesi.xlsx`: patentes concedidas no período, com país, datas de depósito e concessão, número de docentes candidatos autores ($nd_i$) e lista de autores.
 - `periodicos_sem_jcr.xlsx`: listagem consolidada de todos os periódicos que receberam publicações no período mas **não possuem JCR válido** nos CSVs de `jcr_qualis/jcr_2025/` (`ISSN`, `JOURNAL`, `SITUACAO_JCR`, `PUBS_DOCENTES`, `ARTIGOS_UNICOS` e `COMENTARIOS`). Periódicos cadastrados no Lattes ora pelo ISSN impresso, ora pelo eletrônico são **unificados automaticamente** via `ISSN_L` (exibindo ambos os ISSNs no formato `ISSN1 / ISSN2`), e `ARTIGOS_UNICOS` é calculado sobre títulos normalizados. A coluna `COMENTARIOS` é preenchida a partir de `ppgee_data/periodicos_sem_jcr_comentarios.csv` e enriquecida via OpenAlex para periódicos novos.
 - `periodicos_jcr_inferior.xlsx`: listagem consolidada dos periódicos com publicações no período que possuem JCR cadastrado, porém **inferior a 1,5** (`ISSN`, `JOURNAL`, `JCR`, `PUBS_DOCENTES` e `ARTIGOS_UNICOS`). Entradas duplicadas por variações de grafia no Lattes ou por uso distinto de ISSN impresso e eletrônico são **unificadas automaticamente** com base nos metadados do JCR (exibindo `ISSN1 / ISSN2` e o nome oficial do periódico), com `ARTIGOS_UNICOS` deduplicado por título normalizado.
-- `categorias_jcr.xlsx`: registro das categorias WoS/JCR cobertas pelos CSVs utilizados na rodada, dividido em duas abas: `Categorias_Consolidadas` (`CATEGORIA`, `QTD_ARQUIVOS`, `ARQUIVOS`) e `Por_Arquivo` (`ARQUIVO`, `ORIGEM`, `CATEGORIA`).
+- `categorias_jcr.xlsx`: registro das categorias WoS/JCR efetivamente exportadas por completo da Clarivate (arquivos com cabeçalho `Selected Categories:`; arquivos complementares avulsos como `jcr_complementar_auditoria.csv` são excluídos desta listagem para evitar falsa impressão de cobertura total da categoria), dividido em duas abas: `Categorias_Consolidadas` (`CATEGORIA`, `QTD_ARQUIVOS`, `ARQUIVOS`) e `Por_Arquivo` (`ARQUIVO`, `ORIGEM`, `CATEGORIA`).
 
 ### 2. Classificação de Autores (`ppgee_out/classificaautores/`)
 - `artigosclassificados-PPGEE-ano.xlsx`: artigos publicados no ano selecionado com a classificação dos autores (docentes, discentes, egressos ou pós-docs).
