@@ -77,12 +77,13 @@ def coleta_categorias_jcr(jcr_source='./jcr_qualis/jcr_2025'):
     for arq in arquivos:
         nome = os.path.basename(arq)
         cats = extrai_categorias_cabecalho(arq)
+        if cats is None:
+            # Ignora arquivos complementares/avulsos (ex.: jcr_complementar_auditoria.csv)
+            # que não representam uma exportação completa de categorias da Clarivate.
+            continue
         if cats == 'MULTIPLE':
             cats = extrai_categorias_coluna(arq)
             origem = 'coluna Category (cabeçalho = Multiple)'
-        elif cats is None:
-            cats = extrai_categorias_coluna(arq)
-            origem = 'coluna Category (cabeçalho sem Selected Categories)'
         else:
             origem = 'cabeçalho'
 
