@@ -17,6 +17,7 @@ import glob
 import json
 import os
 import re
+import unicodedata
 import urllib.error
 import urllib.request
 from collections import OrderedDict
@@ -200,6 +201,91 @@ def carrega_tabela_jcr(jcr_file='./jcr_qualis/jcr_2025'):
     return mapa_jcr
 
 
+def _normaliza_doi(doi):
+    """Normaliza DOI para comparação (minúsculas, sem prefixo URL)."""
+    if pd.isna(doi):
+        return ''
+    s = str(doi).strip().lower()
+    s = re.sub(r'^https?://(dx\.)?doi\.org/', '', s)
+    if s in ('', 'vazio', 'nan', 'none'):
+        return ''
+    return s
+
+
+def _chave_artigo(doi, title):
+    """Retorna chave única do artigo (preferencialmente DOI normalizado; fallback: título normalizado)."""
+    d = _normaliza_doi(doi)
+    if d:
+        return 'DOI::' + d
+    return 'TITLE::' + _normaliza_texto_chave(title)
+
+
+def _deduplica_artigos_intra_docente(df):
+    """Remove artigos duplicados no Lattes de um mesmo docente (mesmo DOI ou título normalizado)."""
+    if df.empty:
+        return df
+    df = df.copy()
+    df['_DOI_NORM'] = df['DOI'].apply(_normaliza_doi) if 'DOI' in df.columns else ''
+    df['_TITLE_NORM'] = df['TITLE'].apply(_normaliza_texto_chave)
+    df['_HAS_DOI'] = (df['_DOI_NORM'] != '').astype(int)
+    df = df.sort_values(by=['ID', '_HAS_DOI', 'YEAR'], ascending=[True, False, False])
+
+    keep_indices = []
+    seen_doi = set()
+    seen_title = set()
+    for idx, row in df.iterrows():
+        doc_id = row['ID']
+        d = row['_DOI_NORM']
+        t = row['_TITLE_NORM']
+        if d and (doc_id, d) in seen_doi:
+            continue
+        if t and (doc_id, t) in seen_title:
+            continue
+        keep_indices.append(idx)
+        if d:
+            seen_doi.add((doc_id, d))
+        if t:
+            seen_title.add((doc_id, t))
+
+    removidos = len(df) - len(keep_indices)
+    if removidos > 0:
+        print(f"Removido(s) {removidos} artigo(s) duplicado(s) intra-docente na faixa de anos.")
+    return (
+        df.loc[keep_indices]
+        .drop(columns=['_DOI_NORM', '_TITLE_NORM', '_HAS_DOI'])
+        .reset_index(drop=True)
+    )
+
+
+def reconcilia_num_docentes_artigos(artigos_na_faixa_de_anos):
+    """Garante nd_i consistente entre coautores candidatos do mesmo artigo na iteração atual.
+
+    Para artigos compartilhando o mesmo DOI normalizado (ou mesmo título normalizado),
+    define NUM_DOCENTES como max(maior NUM_DOCENTES calculado nas cópias do artigo,
+    número de docentes candidatos distintos que possuem o artigo nesta iteração).
+    """
+    if artigos_na_faixa_de_anos.empty:
+        return artigos_na_faixa_de_anos
+    df = artigos_na_faixa_de_anos.copy()
+    dois = df['DOI'].to_list() if 'DOI' in df.columns else [''] * len(df)
+    titles = df['TITLE'].to_list()
+    chaves = [_chave_artigo(d, t) for d, t in zip(dois, titles)]
+    df['_CHAVE_ART'] = chaves
+
+    nd_reconciliado = df['NUM_DOCENTES'].to_list()
+    for chave, grupo in df.groupby('_CHAVE_ART'):
+        if chave in ('DOI::', 'TITLE::') or len(grupo) <= 1:
+            continue
+        nd_max_calc = int(grupo['NUM_DOCENTES'].max())
+        nd_docentes_distintos = int(grupo['ID'].nunique())
+        nd_final = max(nd_max_calc, nd_docentes_distintos)
+        for idx in grupo.index:
+            nd_reconciliado[idx] = nd_final
+
+    df['NUM_DOCENTES'] = nd_reconciliado
+    return df.drop(columns=['_CHAVE_ART'])
+
+
 def get_artigos_faixa_anos_com_duplicados(id_docentes_a_remover, lsyear_limits):
     # =========================================================
     # Busca todos os artigos publicados na faixa de anos especificada
@@ -231,6 +317,9 @@ def get_artigos_faixa_anos_com_duplicados(id_docentes_a_remover, lsyear_limits):
         autoresartigo = listaautores[i]
         listaautores[i] = list(OrderedDict.fromkeys(autoresartigo))
     df['AUTHOR'] = listaautores
+
+    # Remove artigos duplicados no Lattes de um mesmo docente (mesmo DOI ou título)
+    df = _deduplica_artigos_intra_docente(df)
 
     return df
 
@@ -267,6 +356,9 @@ def get_patentes_faixa_anos_com_duplicados(id_docentes_a_remover, lsyear_limits)
         listaautores[i] = list(OrderedDict.fromkeys(autoresartigo))
     df['AUTHOR'] = listaautores
 
+    # Remove artigos duplicados no Lattes de um mesmo docente (mesmo DOI ou título)
+    df = _deduplica_artigos_intra_docente(df)
+
     return df
 
 
@@ -301,6 +393,9 @@ def get_livros_faixa_anos_com_duplicados(id_docentes_a_remover, lsyear_limits):
         autoresartigo = listaautores[i]
         listaautores[i] = list(OrderedDict.fromkeys(autoresartigo))
     df['AUTHOR'] = listaautores
+
+    # Remove artigos duplicados no Lattes de um mesmo docente (mesmo DOI ou título)
+    df = _deduplica_artigos_intra_docente(df)
 
     return df
 
@@ -597,10 +692,11 @@ def gera_planilha_periodicos_sem_jcr(
 
 
 def _normaliza_texto_chave(texto):
-    """Normaliza título/nome de periódico para deduplicação (maiúsculas e espaços simples)."""
+    """Normaliza título/nome de periódico para deduplicação (sem acentos, maiúsculas e espaços simples)."""
     if pd.isna(texto):
         return ''
-    return re.sub(r'\s+', ' ', re.sub(r'[^A-Z0-9]+', ' ', str(texto).upper())).strip()
+    s = unicodedata.normalize('NFKD', str(texto)).encode('ascii', 'ignore').decode('ascii')
+    return re.sub(r'\s+', ' ', re.sub(r'[^A-Z0-9]+', ' ', s.upper())).strip()
 
 
 def gera_planilha_periodicos_jcr_inferior(
@@ -772,6 +868,9 @@ def credenciamento_ppgee(
         # Conta o número de docentes candidatos autores por artigo e por patente (nd_i)
         artigos_na_faixa_de_anos['NUM_DOCENTES'] = conta_docentes_publicacao(
             ARTIGO_TABELA_AUTORES, docentes
+        )
+        artigos_na_faixa_de_anos = reconcilia_num_docentes_artigos(
+            artigos_na_faixa_de_anos
         )
         patentes_na_faixa_de_anos['NUM_DOCENTES'] = conta_docentes_publicacao(
             PATENTE_TABELA_AUTORES, docentes

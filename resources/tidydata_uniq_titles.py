@@ -1,6 +1,7 @@
 """Functions to clean titles and drop similar titles by means cosine similarity."""
 
 import re
+import unicodedata
 import pandas as pd
 import numpy as np
 import nltk
@@ -14,35 +15,45 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 
+def _normaliza_doi_uniq(doi):
+    """Normaliza DOI para deduplicação (minúsculas, sem prefixo URL)."""
+    if pd.isna(doi):
+        return ''
+    s = str(doi).strip().lower()
+    s = re.sub(r'^https?://(dx\.)?doi\.org/', '', s)
+    if s in ('', 'vazio', 'nan', 'none'):
+        return ''
+    return s
+
+
 def clean_titles(dfdata, col_var):
     """
-    Return a list. Pass to lower case, remove portuguese stops words and \
-    punctuation.
+    Return a list. Pass to lower case, normalize accents/punctuation to spaces,
+    and remove portuguese stop words.
 
     Keyword arguments:
     dfdata is a pandas data frame with productions.
     col_var is a string with the productions's column name
     """
-    #  creating a list with titles
     lstitles = dfdata[col_var].to_list()
-    # pass to lower case
-    lslower = [text.lower() for text in lstitles]
-    # clean stop words and punctuation
-    stopwords = nltk.corpus.stopwords.words('portuguese')
+    stopwords = set(nltk.corpus.stopwords.words('portuguese'))
     lstitles_clean = []
-    for idx in range(len(lstitles)):
-        text = lslower[idx]
-        lstitle_nosw = [
-            palavra for palavra in text.split(' ') if palavra not in stopwords]
-        rgex = re.compile('[%s]' % re.escape(string.punctuation))
-        text_clean = re.sub(rgex, '', ' '.join(lstitle_nosw))
-        lstitles_clean.append(text_clean)
+    for text in lstitles:
+        if pd.isna(text):
+            lstitles_clean.append('')
+            continue
+        s = unicodedata.normalize('NFKD', str(text)).encode('ascii', 'ignore').decode('ascii').lower()
+        # Substitui pontuação e caracteres não alfanuméricos por espaço (evita colar palavras como PMSG-Based -> pmsgbased)
+        s = re.sub(r'[^a-z0-9]+', ' ', s).strip()
+        palavras = [p for p in s.split() if p not in stopwords]
+        lstitles_clean.append(' '.join(palavras))
     return lstitles_clean
 
 
 def drop_similar_rows(df, column, threshold):
     """
-    Define a function to drop similar rows based on cosine similarity threshold.
+    Define a function to drop duplicate/similar rows by normalized DOI (when
+    available) and cosine similarity threshold over cleaned titles.
     """
     lstitles_clean = clean_titles(df, column)
     dfdata = (
@@ -53,19 +64,34 @@ def drop_similar_rows(df, column, threshold):
         .reset_index(drop=True)
         )
 
-    # Convert the text data to TF-IDF features
+    # 1. Deduplicação exata por DOI normalizado (quando a coluna DOI existir)
+    if 'DOI' in dfdata.columns:
+        dois_norm = dfdata['DOI'].apply(_normaliza_doi_uniq)
+        seen_dois = set()
+        keep_mask = []
+        for d in dois_norm:
+            if d and d in seen_dois:
+                keep_mask.append(False)
+            else:
+                if d:
+                    seen_dois.add(d)
+                keep_mask.append(True)
+        dfdata = dfdata.loc[keep_mask].reset_index(drop=True)
+
+    if len(dfdata) <= 1:
+        return dfdata
+
+    # 2. Deduplicação por similaridade de cosseno (TF-IDF) sobre títulos limpos
     vectorizer = TfidfVectorizer()
     tfidf_matrix = vectorizer.fit_transform(dfdata['TEXT_CLEAN'])
-    # Compute cosine similarity matrix
     cosine_sim = cosine_similarity(tfidf_matrix)
-    # Track rows to drop
     to_drop = set()
     for i in range(len(cosine_sim)):
+        if i in to_drop:
+            continue
         for j in range(i + 1, len(cosine_sim)):
-            # If similarity is above threshold, mark for dropping
             if cosine_sim[i, j] > threshold:
                 to_drop.add(j)
-    # Drop rows with high similarity
     dfdata = dfdata.drop(list(to_drop)).reset_index(drop=True)
     return dfdata
 
