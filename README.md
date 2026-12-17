@@ -149,7 +149,6 @@ Como o JCR (Journal Impact Factor — JIF) é uma base proprietária da Clarivat
 4. Clique em **Browse Journals** (ou **Browse Categories**) e utilize o painel lateral **Filter**:
    - Em **JCR Year**, selecione o ano mais recente disponível (ex.: `2025`).
    - Em **Category**, selecione as categorias de interesse do PPGEE (ex.: *Engineering, Electrical & Electronic*, *Automation & Control Systems*, *Telecommunications*, *Computer Science, Artificial Intelligence*, *Energy & Fuels*, *Multidisciplinary Sciences*, etc.) e clique em **Apply**.
-   - *(Dica)* Como apenas periódicos com JIF ≥ 1,5 pontuam no credenciamento, você pode aplicar o filtro **JIF ≥ 1.5** nas categorias complementares para incluir mais categorias por exportação sem perder periódicos elegíveis.
 5. No canto superior direito da tabela, clique em **Export** e selecione **CSV**.
 6. Salve todos os arquivos CSV exportados dentro da pasta `jcr_qualis/jcr_2025/`.
 
@@ -167,35 +166,61 @@ python3 ppgee_resources/lista_categorias_jcr.py
 
 ## Arquivos de dados:
 
-- **Base JCR unificada (`jcr_qualis/jcr_2025/`)**: diretório contendo os arquivos CSV exportados do Clarivate JCR (além de eventuais arquivos complementares de auditoria, como `jcr_complementar_auditoria.csv`). É a **única fonte de JCR** utilizada em todas as etapas do PPGEE-Lucy — tanto na extração inicial dos artigos (`resources/paper_jcr.py`) quanto no credenciamento (`credenciamentoppgee.py`) e na alocação de bolsas (`bolsasppgee.py`). O arquivo legado `jcr_qualis/jcr_factor.csv` **não é mais utilizado** em nenhuma etapa do procedimento.
-- **Qualis (`jcr_qualis/`)**: o `lucyLattes` original e o script de alocação de bolsas (`bolsasppgee.py`) continuam utilizando o arquivo Qualis configurado em `config_tk.txt` (ex.: `qualis_todasareas_periodicos_2020.csv`).
-- **Produção extraída (`csv_producao/`)**: o PPGEE-Lucy utiliza os arquivos gerados pelos scripts do `lucylattes` e armazenados em `csv_producao`. Ao rodar `app_ppgeelucy.py`, esses arquivos são gerados automaticamente a partir dos currículos Lattes em `xml_zip`.
+> **Importante:** todos os arquivos `.csv` em `ppgee_data/` possuem uma primeira linha de cabeçalhos cujos nomes devem ser respeitados exatamente. Além disso, o arquivo legado `jcr_qualis/jcr_factor.csv` **não é mais utilizado** em nenhuma etapa do procedimento — todas as análises utilizam exclusivamente os CSVs coletados em `jcr_qualis/jcr_2025/`.
 
-Além desses arquivos, o PPGEE-Lucy utiliza os seguintes arquivos em `ppgee_data/`:
+### 1. Credenciamento Docente (Resolução 01/2026)
+- **`xml_zip/*.zip`**: currículos Lattes dos docentes candidatos (extraídos automaticamente para `csv_producao/fullname_all.csv`, `csv_producao/papers_all.csv` e `csv_producao/patents_all.csv`).
+- **`jcr_qualis/jcr_2025/`**: diretório contendo todos os arquivos CSV exportados do Clarivate JCR (e eventuais complementos de auditoria, como `jcr_complementar_auditoria.csv`). É a **única fonte de JCR** utilizada no credenciamento (a classificação Qualis não é utilizada nesta análise).
+- **`ppgee_data/Docentes-PPGEE-NomesAlternativos.csv`**: nomes alternativos para docentes do PPGEE (ex.: sobrenomes com `FILHO`, `JUNIOR`, etc.), usados para identificar coautorias entre docentes candidatos. Cabeçalho: `"NAME"`.
+- **`ppgee_data/periodicos_sem_jcr_comentarios.csv`**: base persistente de comentários/justificativas e vínculos de ISSN para periódicos sem JCR (`ISSN`, `ISSN_L`, `JOURNAL`, `COMENTARIO`, `ORIGEM`). Entradas já cadastradas (`ORIGEM = Manual` ou `Auditoria`) são preservadas entre execuções; para ISSNs novos ainda não cadastrados, o `credenciamentoppgee.py` consulta automaticamente a API pública **OpenAlex** (`api.openalex.org`) para obter país, editora, tipo de publicação e o `ISSN_L` (*linking ISSN*, usado para unificar ISSN impresso e eletrônico), gerando um comentário curto e atualizando automaticamente este arquivo CSV. Em caso de falha temporária de rede, o CSV não é poluído e a consulta é refeita na próxima execução.
+- **`ppgee_data/Resolucao_01_2026_credenciamento_assinado.pdf`**: cópia da Resolução 01/2026 do PPGEE-UFMG que define os critérios vigentes de credenciamento docente (documento normativo de referência).
+- **Configurações utilizadas**: `ano inicial` e `ano final` em `config_tk.txt`; `run_credenciamento` em `config_ppgee.txt`.
 
-- `Resolucao_01_2026_credenciamento_assinado.pdf`: cópia da Resolução 01/2026 do PPGEE-UFMG que define os critérios vigentes de credenciamento docente.
-- **Arquivos `.csv` de dados do programa** (**importante: todos possuem uma primeira linha de cabeçalhos cujos nomes devem ser respeitados**):
-  - `Discentes-PPGEE-ano.csv`: discentes do PPGEE no ano específico (ex.: `Discentes-PPGEE-2024.csv`). Cabeçalhos: `"FULL_NAME"`, `"NIVEL"` (M/D), `"MATRICULA"` e `"ORIENTADOR"`. Caso um discente tenha mais de uma forma de nome nas publicações, inclua todas as variações.
-  - `Egressos-PPGEE-ano.csv`: egressos do PPGEE (ano específico e pelo menos os cinco anos anteriores). Cabeçalhos: `"FULL_NAME"`, `"NIVEL"`, `"ORIENTADOR"` e `"DEFESA"` (`dd/mm/yy`).
-  - `Docentes-PPGEE-NomesAlternativos.csv`: nomes alternativos para docentes do PPGEE (ex.: sobrenomes com `FILHO`, `JUNIOR`, etc.). Cabeçalho: `"NAME"`.
-  - `Posdoc-PPGEE-ano.csv`: pós-docs do PPGEE no ano específico. Cabeçalhos: `"FULL_NAME"`, `"NIVEL"` (P), `"MATRICULA"`, `"ORIENTADOR"` e `"DEFESA"`.
-  - `Defesas-PPGEE-ano.csv`: defesas ocorridas no ano específico (ex.: `Defesas-PPGEE-2024.csv`). Cabeçalhos: `"FULL_NAME"`, `"NIVEL"` (D, P ou M), `"MATRICULA"`, `"DEFESA"`, `"ORIENTADOR"`, `"COORIENTADOR 1"`, `"COORIENTADOR 2"`, `"COORIENTADOR 3"` (`FALSO` se inexistente) e `"TEXTO FINAL"` (`S` ou `N`).
-  - `periodicos_sem_jcr_comentarios.csv`: base persistente de comentários/justificativas e vínculos de ISSN para periódicos sem JCR (`ISSN`, `ISSN_L`, `JOURNAL`, `COMENTARIO`, `ORIGEM`). Entradas já cadastradas (`ORIGEM = Manual` ou `Auditoria`) são preservadas entre execuções; para ISSNs novos ainda não cadastrados, o `credenciamentoppgee.py` consulta automaticamente a API pública **OpenAlex** (`api.openalex.org`) para obter país, editora, tipo de publicação e o `ISSN_L` (*linking ISSN*, usado para unificar ISSN impresso e eletrônico), gerando um comentário curto e atualizando automaticamente este arquivo CSV. Caso haja falha temporária de rede, o CSV não é poluído e a consulta é refeita na próxima execução.
+### 2. Classificação de Autores (Relatório Sucupira)
+- **`xml_zip/*.zip`**: currículos Lattes (extraídos para `csv_producao/fullname_all.csv`, `csv_producao/papers_uniq.csv` e `csv_producao/worksevents_uniq.csv`).
+- **`ppgee_data/Docentes-PPGEE-NomesAlternativos.csv`**: nomes alternativos para docentes do PPGEE. Cabeçalho: `"NAME"`.
+- **`ppgee_data/Discentes-PPGEE-ano.csv`**: discentes do PPGEE no ano específico (ex.: `Discentes-PPGEE-2024.csv`). Cabeçalhos: `"FULL_NAME"`, `"NIVEL"` (M/D), `"MATRICULA"` e `"ORIENTADOR"`. Caso um discente tenha mais de uma forma de nome nas publicações, inclua todas as variações.
+- **`ppgee_data/Egressos-PPGEE-ano.csv`**: egressos do PPGEE (ano específico e pelo menos os cinco anos anteriores). Cabeçalhos: `"FULL_NAME"`, `"NIVEL"`, `"ORIENTADOR"` e `"DEFESA"` (`dd/mm/yy`).
+- **`ppgee_data/Posdoc-PPGEE-ano.csv`**: pós-docs do PPGEE no ano específico. Cabeçalhos: `"FULL_NAME"`, `"NIVEL"` (P), `"MATRICULA"`, `"ORIENTADOR"` e `"DEFESA"`.
+- **Configurações utilizadas**: `run_authors_classification` e `authors_classification_year` em `config_ppgee.txt`.
+
+### 3. Alocação de Bolsas (Delta PAD)
+- **`xml_zip/*.zip`**: currículos Lattes (extraídos para `csv_producao/fullname_all.csv`, `csv_producao/papers_all.csv`, `csv_producao/patents_all.csv` e `csv_producao/books_all.csv`).
+- **`jcr_qualis/jcr_2025/`**: base JCR aplicada aos artigos durante a extração (`resources/paper_jcr.py`).
+- **`jcr_qualis/<arquivo_qualis>.csv`**: tabela Qualis definida em `config_tk.txt` (ex.: `qualis_todasareas_periodicos_2020.csv`).
+- **`ppgee_data/Docentes-PPGEE-NomesAlternativos.csv`**: nomes alternativos para docentes do PPGEE. Cabeçalho: `"NAME"`.
+- **`ppgee_data/Defesas-PPGEE-ano.csv`**: defesas ocorridas no ano específico (ex.: `Defesas-PPGEE-2024.csv`). Cabeçalhos: `"FULL_NAME"`, `"NIVEL"` (D, P ou M), `"MATRICULA"`, `"DEFESA"`, `"ORIENTADOR"`, `"COORIENTADOR 1"`, `"COORIENTADOR 2"`, `"COORIENTADOR 3"` (`FALSO` se inexistente) e `"TEXTO FINAL"` (`S` ou `N`).
+- **Configurações utilizadas**: `run_bolsas` e `authors_classification_year` em `config_ppgee.txt`; `qualis` em `config_tk.txt`.
+
+### 4. Extração Base e Relatório HTML (`lucyLattes` original)
+- **`xml_zip/*.zip`**: currículos Lattes em formato `.zip` (nome de 16 dígitos + `.zip`, contendo `curriculo.xml`).
+- **`jcr_qualis/jcr_2025/`**: base JCR usada por `resources/paper_jcr.py` durante a extração dos artigos.
+- **`jcr_qualis/<arquivo_qualis>.csv`**: tabela Qualis configurada em `config_tk.txt` (ex.: `qualis_todasareas_periodicos_2020.csv`).
+- **Configurações utilizadas**: `config_tk.txt` (`ano inicial`, `ano final`, `qualis`, `pg`, `apagar csv_producao`, `calcular indcapes`, `calcular hwebsci`) e `run_html_report` em `config_ppgee.txt`.
 
 ## Arquivos de saída:
 
-- **`csv_producao/`**: arquivos CSV intermediários com a produção extraída dos currículos Lattes;
-- **`relatorio/`**: síntese da produção gerada pelo `lucylattes` original (`relatorio_producao.html`, CSVs e figuras);
-- **`ppgee_out/classificaautores/`**: `artigosclassificados-PPGEE-ano.xlsx` e `eventosclassificados-PPGEE-ano.xlsx`, contendo a classificação dos autores (docentes, discentes, egressos ou pós-docs) das publicações do ano específico;
-- **`ppgee_out/credenciamento/`**: resultados do algoritmo iterativo de credenciamento docente (Resolução 01/2026):
-  - `docentes0.xlsx` até `docentesi.xlsx`: docentes candidatos em cada iteração, ordenados de forma decrescente pelo índice **`PD`** (com detalhamento em `PD`, `PD_ARTIGOS` e `PD_PATENTES`). Na última iteração, todos os docentes remanescentes possuem `PD >= 2`.
-  - `docentes_colaboradores.xlsx`: listagem dos docentes que não atingiram o limiar `PD >= 2`, ordenados do maior para o menor `PD`, podendo ser utilizada para definição dos docentes colaboradores.
-  - `artigos0.xlsx` até `artigosi.xlsx`: artigos dos docentes candidatos na faixa de anos, contendo `FULL_NAME`, `TITLE`, `YEAR`, `DOI`, `JOURNAL`, `ISSN`, `JCR` (atualizado a partir de `jcr_qualis/jcr_2025/`), `CONTABILIZADO` (`True`/`False` indicando `JCR >= 1,5`), `NUM_DOCENTES` ($nd_i$) e `AUTHOR`.
-  - `patentes0.xlsx` até `patentesi.xlsx`: patentes concedidas no período, com país, datas de depósito e concessão, número de docentes candidatos autores ($nd_i$) e lista de autores.
-  - `periodicos_sem_jcr.xlsx`: listagem consolidada de todos os periódicos que receberam publicações no período mas **não possuem JCR válido** nos CSVs de `jcr_qualis/jcr_2025/` (`ISSN`, `JOURNAL`, `SITUACAO_JCR`, `PUBS_DOCENTES`, `ARTIGOS_UNICOS` e `COMENTARIOS`). Periódicos cadastrados no Lattes ora pelo ISSN impresso, ora pelo eletrônico são **unificados automaticamente** via `ISSN_L` (exibindo ambos os ISSNs no formato `ISSN1 / ISSN2`), e `ARTIGOS_UNICOS` é calculado sobre títulos normalizados. A coluna `COMENTARIOS` é preenchida a partir de `ppgee_data/periodicos_sem_jcr_comentarios.csv` e enriquecida via OpenAlex para periódicos novos.
-  - `periodicos_jcr_inferior.xlsx`: listagem consolidada dos periódicos com publicações no período que possuem JCR cadastrado, porém **inferior a 1,5** (`ISSN`, `JOURNAL`, `JCR`, `PUBS_DOCENTES` e `ARTIGOS_UNICOS`). Entradas duplicadas por variações de grafia no Lattes ou por uso distinto de ISSN impresso e eletrônico são **unificadas automaticamente** com base nos metadados do JCR (exibindo `ISSN1 / ISSN2` e o nome oficial do periódico), com `ARTIGOS_UNICOS` deduplicado por título normalizado.
-  - `categorias_jcr.xlsx`: registro das categorias WoS/JCR cobertas pelos CSVs utilizados na rodada, dividido em duas abas: `Categorias_Consolidadas` (`CATEGORIA`, `QTD_ARQUIVOS`, `ARQUIVOS`) e `Por_Arquivo` (`ARQUIVO`, `ORIGEM`, `CATEGORIA`).
-- **`ppgee_out/pad_bolsas/`**: `PAD_docentesano.xlsx` (pontuação delta PAD para alocação de bolsas: defesas, artigos, patentes, livros e total) e os arquivos de apoio `artigosano.xlsx`, `livrosano.xlsx` e `patentesano.xlsx`.
+### 1. Credenciamento Docente (`ppgee_out/credenciamento/`)
+Resultados do algoritmo iterativo de credenciamento docente (Resolução 01/2026):
+- `docentes0.xlsx` até `docentesi.xlsx`: docentes candidatos em cada iteração, ordenados de forma decrescente pelo índice **`PD`** (com detalhamento em `PD`, `PD_ARTIGOS` e `PD_PATENTES`). Na última iteração, todos os docentes remanescentes possuem `PD >= 2`.
+- `docentes_colaboradores.xlsx`: listagem dos docentes que não atingiram o limiar `PD >= 2`, ordenados do maior para o menor `PD`, podendo ser utilizada para definição dos docentes colaboradores.
+- `artigos0.xlsx` até `artigosi.xlsx`: artigos dos docentes candidatos na faixa de anos, contendo `FULL_NAME`, `TITLE`, `YEAR`, `DOI`, `JOURNAL`, `ISSN`, `JCR` (atualizado a partir de `jcr_qualis/jcr_2025/`), `CONTABILIZADO` (`True`/`False` indicando `JCR >= 1,5`), `NUM_DOCENTES` ($nd_i$) e `AUTHOR`.
+- `patentes0.xlsx` até `patentesi.xlsx`: patentes concedidas no período, com país, datas de depósito e concessão, número de docentes candidatos autores ($nd_i$) e lista de autores.
+- `periodicos_sem_jcr.xlsx`: listagem consolidada de todos os periódicos que receberam publicações no período mas **não possuem JCR válido** nos CSVs de `jcr_qualis/jcr_2025/` (`ISSN`, `JOURNAL`, `SITUACAO_JCR`, `PUBS_DOCENTES`, `ARTIGOS_UNICOS` e `COMENTARIOS`). Periódicos cadastrados no Lattes ora pelo ISSN impresso, ora pelo eletrônico são **unificados automaticamente** via `ISSN_L` (exibindo ambos os ISSNs no formato `ISSN1 / ISSN2`), e `ARTIGOS_UNICOS` é calculado sobre títulos normalizados. A coluna `COMENTARIOS` é preenchida a partir de `ppgee_data/periodicos_sem_jcr_comentarios.csv` e enriquecida via OpenAlex para periódicos novos.
+- `periodicos_jcr_inferior.xlsx`: listagem consolidada dos periódicos com publicações no período que possuem JCR cadastrado, porém **inferior a 1,5** (`ISSN`, `JOURNAL`, `JCR`, `PUBS_DOCENTES` e `ARTIGOS_UNICOS`). Entradas duplicadas por variações de grafia no Lattes ou por uso distinto de ISSN impresso e eletrônico são **unificadas automaticamente** com base nos metadados do JCR (exibindo `ISSN1 / ISSN2` e o nome oficial do periódico), com `ARTIGOS_UNICOS` deduplicado por título normalizado.
+- `categorias_jcr.xlsx`: registro das categorias WoS/JCR cobertas pelos CSVs utilizados na rodada, dividido em duas abas: `Categorias_Consolidadas` (`CATEGORIA`, `QTD_ARQUIVOS`, `ARQUIVOS`) e `Por_Arquivo` (`ARQUIVO`, `ORIGEM`, `CATEGORIA`).
+
+### 2. Classificação de Autores (`ppgee_out/classificaautores/`)
+- `artigosclassificados-PPGEE-ano.xlsx`: artigos publicados no ano selecionado com a classificação dos autores (docentes, discentes, egressos ou pós-docs).
+- `eventosclassificados-PPGEE-ano.xlsx`: trabalhos em eventos publicados no ano selecionado com a classificação dos autores.
+
+### 3. Alocação de Bolsas (`ppgee_out/pad_bolsas/`)
+- `PAD_docentesano.xlsx`: pontuação delta PAD por docente para alocação de bolsas (defesas, artigos, patentes, livros e total).
+- `artigosano.xlsx`, `livrosano.xlsx` e `patentesano.xlsx`: planilhas de apoio com a produção considerada no cálculo do delta PAD.
+
+### 4. Extração Base e Relatório HTML (`csv_producao/` e `relatorio/`)
+- **`csv_producao/`**: arquivos CSV intermediários com toda a produção extraída dos currículos Lattes (consumidos pelas análises acima).
+- **`relatorio/`**: síntese da produção gerada pelo `lucyLattes` original (`relatorio_producao.html`, `csv_report/`, `figures/` e `report_setup.json`).
 
 ## Observações:
 
