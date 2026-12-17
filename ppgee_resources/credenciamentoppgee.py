@@ -14,8 +14,11 @@
 # em ppgee_resources/credenciamentoppgee_old.py para compatibilidade.
 
 import glob
+import json
 import os
 import re
+import urllib.error
+import urllib.request
 from collections import OrderedDict
 from datetime import datetime
 from fractions import Fraction
@@ -45,7 +48,7 @@ def normaliza_issn(issn):
 
 
 def normaliza_jcr(valor):
-    """Converte um valor textual de JCR em float, corrigindo escala ×1000 do jcr_factor.csv."""
+    """Converte um valor textual de JCR em float."""
     if pd.isna(valor):
         return -99.0
     s = str(valor).strip()
@@ -58,15 +61,7 @@ def normaliza_jcr(valor):
             return -99.0
     s = s.replace(',', '.')
     try:
-        if '.' in s:
-            return float(s)
-        v = float(s)
-        # No jcr_factor.csv legado, valores com 3 casas decimais perderam o ponto
-        # (ex.: 804 -> 0.804, 10387 -> 10.387), enquanto inteiros pequenos (ex.: 2, 54)
-        # são valores reais.
-        if v >= 100.0:
-            return v / 1000.0
-        return v
+        return float(s)
     except ValueError:
         return -99.0
 
@@ -90,8 +85,8 @@ def _localiza_cabecalho_e_separador_csv(filepath, max_lines=20):
     return 0, ','
 
 
-def _carrega_arquivo_jcr(filepath, mapa_jcr):
-    """Lê um único arquivo CSV ou XLSX de JCR e consolida no dicionário mapa_jcr."""
+def _carrega_arquivo_jcr(filepath, mapa_jcr, mapa_jcr_meta=None):
+    """Lê um único arquivo CSV ou XLSX de JCR e consolida em mapa_jcr (e opcionalmente mapa_jcr_meta)."""
     if filepath.lower().endswith(('.xlsx', '.xls')):
         df_jcr = pd.read_excel(filepath, dtype=str)
     else:
@@ -135,22 +130,52 @@ def _carrega_arquivo_jcr(filepath, mapa_jcr):
             f"Não foi possível identificar colunas de ISSN no arquivo '{filepath}'."
         )
 
-    for _, row in df_jcr[issn_cols + [jcr_col]].iterrows():
+    # Identifica a coluna opcional de nome do periódico
+    journal_col = None
+    for candidate in ('JOURNAL NAME', 'FULL JOURNAL TITLE', 'JOURNAL', 'TITLE'):
+        if candidate in col_map:
+            journal_col = col_map[candidate]
+            break
+
+    cols_to_read = issn_cols + [jcr_col] + ([journal_col] if journal_col else [])
+    for _, row in df_jcr[cols_to_read].iterrows():
         jcr_val = normaliza_jcr(row[jcr_col])
+        issns_linha = []
         for col in issn_cols:
             cell = row[col]
             if pd.isna(cell):
                 continue
             for token in re.split(r'[,;\s]+', str(cell)):
                 issn_norm = normaliza_issn(token)
-                if len(issn_norm) == 8:
-                    if issn_norm not in mapa_jcr or (mapa_jcr[issn_norm] == -99.0 and jcr_val != -99.0):
-                        mapa_jcr[issn_norm] = jcr_val
+                if len(issn_norm) == 8 and issn_norm not in issns_linha:
+                    issns_linha.append(issn_norm)
+
+        if not issns_linha:
+            continue
+
+        nome_jcr = ''
+        if journal_col and pd.notna(row[journal_col]):
+            nome_jcr = str(row[journal_col]).strip()
+
+        chave = '|'.join(sorted(issns_linha))
+        for issn_norm in issns_linha:
+            if issn_norm not in mapa_jcr or (mapa_jcr[issn_norm] == -99.0 and jcr_val != -99.0):
+                mapa_jcr[issn_norm] = jcr_val
+            if mapa_jcr_meta is not None:
+                prev = mapa_jcr_meta.get(issn_norm)
+                if prev is None or (len(issns_linha) > len(prev['CHAVE'].split('|'))):
+                    mapa_jcr_meta[issn_norm] = {
+                        'CHAVE': chave,
+                        'JOURNAL': nome_jcr or (prev['JOURNAL'] if prev else ''),
+                    }
+                elif not prev['JOURNAL'] and nome_jcr:
+                    prev['JOURNAL'] = nome_jcr
 
 
-def carrega_tabela_jcr(jcr_file='./jcr_qualis/jcr_2025'):
-    """Carrega um arquivo (CSV/XLSX) ou todos os CSVs/XLSXs de uma pasta e retorna {ISSN_8DIG: float_jcr}."""
+def carrega_tabela_jcr_com_metadados(jcr_file='./jcr_qualis/jcr_2025'):
+    """Carrega JCR e metadados canônicos de periódicos (para unificar ISSN/eISSN)."""
     mapa_jcr = {}
+    mapa_jcr_meta = {}
     if os.path.isdir(jcr_file):
         arquivos = sorted(
             f
@@ -162,10 +187,16 @@ def carrega_tabela_jcr(jcr_file='./jcr_qualis/jcr_2025'):
                 f"Nenhum arquivo CSV/XLSX de JCR encontrado na pasta '{jcr_file}'."
             )
         for arq in arquivos:
-            _carrega_arquivo_jcr(arq, mapa_jcr)
+            _carrega_arquivo_jcr(arq, mapa_jcr, mapa_jcr_meta)
         print(f"Carregados {len(arquivos)} arquivo(s) de JCR da pasta '{jcr_file}' ({len(mapa_jcr)} ISSNs indexados).")
     else:
-        _carrega_arquivo_jcr(jcr_file, mapa_jcr)
+        _carrega_arquivo_jcr(jcr_file, mapa_jcr, mapa_jcr_meta)
+    return mapa_jcr, mapa_jcr_meta
+
+
+def carrega_tabela_jcr(jcr_file='./jcr_qualis/jcr_2025'):
+    """Carrega um arquivo (CSV/XLSX) ou todos os CSVs/XLSXs de uma pasta e retorna {ISSN_8DIG: float_jcr}."""
+    mapa_jcr, _ = carrega_tabela_jcr_com_metadados(jcr_file)
     return mapa_jcr
 
 
@@ -321,37 +352,264 @@ def atualiza_jcr_artigos(artigos_na_faixa_de_anos, mapa_jcr, jcr_minimo=1.5):
     return artigos_na_faixa_de_anos
 
 
-def gera_planilha_periodicos_sem_jcr(artigos_na_faixa_de_anos, mapa_jcr, filepath):
-    """Gera planilha .xlsx listando periódicos com publicações no período sem JCR válido."""
+def _carrega_comentarios_sem_jcr(comentarios_file):
+    """Carrega base curada de comentários de periódicos sem JCR (ISSN -> dict)."""
+    comentarios_map = OrderedDict()
+    if not comentarios_file or not os.path.isfile(comentarios_file):
+        return comentarios_map
+
+    df_com = pd.read_csv(
+        comentarios_file,
+        dtype=str,
+        keep_default_na=False,
+        encoding='utf-8-sig',
+    )
+    col_map = {str(c).strip().upper(): c for c in df_com.columns}
+    issn_col = col_map.get('ISSN')
+    issn_l_col = col_map.get('ISSN_L')
+    com_col = col_map.get('COMENTARIO') or col_map.get('COMENTARIOS') or col_map.get('COMENTÁRIOS')
+    journal_col = col_map.get('JOURNAL')
+    origem_col = col_map.get('ORIGEM')
+    if not issn_col or not com_col:
+        return comentarios_map
+
+    for _, row in df_com.iterrows():
+        issn_norm = normaliza_issn(row[issn_col])
+        if not issn_norm:
+            continue
+        issn_l_norm = normaliza_issn(row[issn_l_col]) if issn_l_col else ''
+        comentarios_map[issn_norm] = {
+            'ISSN': issn_norm,
+            'ISSN_L': issn_l_norm or issn_norm,
+            'JOURNAL': str(row[journal_col]).strip() if journal_col else '',
+            'COMENTARIO': str(row[com_col]).strip(),
+            'ORIGEM': str(row[origem_col]).strip() if origem_col else 'Manual',
+        }
+    return comentarios_map
+
+
+def _salva_comentarios_sem_jcr(comentarios_map, comentarios_file):
+    """Persiste a base de comentários de periódicos sem JCR em CSV."""
+    if not comentarios_file:
+        return
+    parent = os.path.dirname(comentarios_file)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    df_out = pd.DataFrame(
+        list(comentarios_map.values()),
+        columns=['ISSN', 'ISSN_L', 'JOURNAL', 'COMENTARIO', 'ORIGEM'],
+    )
+    df_out.to_csv(comentarios_file, index=False, encoding='utf-8-sig')
+
+
+def _consulta_openalex_issn(issn_8dig, timeout=8):
+    """Consulta a API pública OpenAlex por ISSN. Retorna (dados_dict | None, status)."""
+    if len(issn_8dig) != 8:
+        return None, 'not_found'
+    issn_fmt = f"{issn_8dig[:4]}-{issn_8dig[4:]}"
+    url = f"https://api.openalex.org/sources/issn:{issn_fmt}"
+    req = urllib.request.Request(
+        url,
+        headers={'User-Agent': 'PPGEE-Lucy/1.0 (https://github.com/rencmbr/PPGEE-Lucy)'},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+            return data, 'ok'
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None, 'not_found'
+        return None, 'error'
+    except Exception:
+        return None, 'error'
+
+
+def _monta_comentario_openalex(issn_8dig, data, status, mapa_jcr, comentarios_map):
+    """Monta comentário curto a partir da resposta do OpenAlex e bases coletadas.
+
+    Retorna (comentario, origem, salvar_no_csv).
+    """
+    if status == 'error':
+        return "Sem comentário (falha na consulta OpenAlex)", 'Local', False
+
+    if status == 'not_found' or not data:
+        return "Não encontrado no OpenAlex nem no JCR exportado", 'OpenAlex', True
+
+    # 1. Verifica ISSNs alternativos retornados pelo OpenAlex
+    issns_vinculados = []
+    for raw in (data.get('issn') or []) + ([data.get('issn_l')] if data.get('issn_l') else []):
+        n = normaliza_issn(raw)
+        if len(n) == 8 and n != issn_8dig and n not in issns_vinculados:
+            issns_vinculados.append(n)
+
+    # 1a. Se algum ISSN vinculado já tem comentário curado, reaproveita
+    for alt in issns_vinculados:
+        if alt in comentarios_map and comentarios_map[alt].get('COMENTARIO'):
+            return comentarios_map[alt]['COMENTARIO'], 'OpenAlex', True
+
+    # 1b. Se algum ISSN vinculado existe no JCR atual com valor válido, sinaliza
+    for alt in issns_vinculados:
+        jcr_alt = mapa_jcr.get(alt, -99.0)
+        if jcr_alt > 0:
+            alt_fmt = f"{alt[:4]}-{alt[4:]}"
+            return (
+                f"ISSN alternativo {alt_fmt} possui JCR {jcr_alt:.2f} no CSV",
+                'OpenAlex',
+                True,
+            )
+
+    # 2. Monta resumo curto com país, tipo e editora
+    country = (data.get('country_code') or '').strip().upper()
+    publisher = (data.get('host_organization_name') or '').strip()
+    source_type = (data.get('type') or 'journal').strip().lower()
+
+    tipo_map = {
+        'conference': 'Anais/Conferência',
+        'book series': 'Série de livros',
+        'repository': 'Repositório/Preprint',
+        'ebook platform': 'Livro/E-book',
+        'metadata': 'Metadados',
+    }
+    tipo_txt = tipo_map.get(source_type, '')
+
+    if tipo_txt:
+        detalhes = ', '.join(x for x in (country, publisher) if x)
+        extra = f" ({detalhes})" if detalhes else ""
+        return f"{tipo_txt}{extra} — sem JCR", 'OpenAlex', True
+
+    if country == 'BR':
+        return "Brasileira sem JCR no CSV", 'OpenAlex', True
+
+    detalhes = ', '.join(x for x in (country, publisher) if x)
+    if detalhes:
+        return f"Internacional ({detalhes}) — sem JCR no CSV", 'OpenAlex', True
+    return "Sem JCR no CSV", 'OpenAlex', True
+
+
+def gera_planilha_periodicos_sem_jcr(
+    artigos_na_faixa_de_anos,
+    mapa_jcr,
+    filepath,
+    comentarios_file='./ppgee_data/periodicos_sem_jcr_comentarios.csv',
+    consultar_openalex=True,
+):
+    """Gera planilha .xlsx listando periódicos com publicações no período sem JCR válido (unificando ISSN impresso/eletrônico)."""
     sem_jcr = artigos_na_faixa_de_anos[artigos_na_faixa_de_anos['JCR'] == -99.0].copy()
-    colunas = ['ISSN', 'JOURNAL', 'SITUACAO_JCR', 'PUBS_DOCENTES', 'ARTIGOS_UNICOS']
+    colunas = [
+        'ISSN',
+        'JOURNAL',
+        'SITUACAO_JCR',
+        'PUBS_DOCENTES',
+        'ARTIGOS_UNICOS',
+        'COMENTARIOS',
+    ]
 
     if sem_jcr.empty:
         pd.DataFrame(columns=colunas).to_excel(filepath, index=False)
         return
 
     sem_jcr['ISSN_NORM'] = sem_jcr['ISSN'].apply(normaliza_issn)
+    sem_jcr['TITLE_NORM'] = sem_jcr['TITLE'].apply(_normaliza_texto_chave)
     sem_jcr['SITUACAO_JCR'] = sem_jcr['ISSN_NORM'].apply(
         lambda x: 'No CSV com JCR=-99'
         if x in mapa_jcr
         else ('ISSN vazio' if x == '' else 'Ausente no CSV')
     )
 
+    comentarios_map = _carrega_comentarios_sem_jcr(comentarios_file)
+    novos_adicionados = 0
+    cache_sessao = {}
+
+    # Resolve comentários e ISSN_L para cada ISSN distinto antes de unificar
+    for issn in sem_jcr['ISSN_NORM'].unique().tolist():
+        if not issn:
+            continue
+        if issn in comentarios_map and comentarios_map[issn].get('COMENTARIO'):
+            continue
+        if issn in cache_sessao:
+            continue
+
+        journal_ex = str(
+            sem_jcr.loc[sem_jcr['ISSN_NORM'] == issn, 'JOURNAL'].iloc[0]
+        ).strip()
+
+        if consultar_openalex:
+            data, status = _consulta_openalex_issn(issn)
+            comentario, origem, salvar = _monta_comentario_openalex(
+                issn, data, status, mapa_jcr, comentarios_map
+            )
+            issn_l = normaliza_issn(data.get('issn_l')) if (data and data.get('issn_l')) else issn
+            cache_sessao[issn] = (comentario, issn_l)
+            if salvar:
+                comentarios_map[issn] = {
+                    'ISSN': issn,
+                    'ISSN_L': issn_l or issn,
+                    'JOURNAL': journal_ex,
+                    'COMENTARIO': comentario,
+                    'ORIGEM': origem,
+                }
+                novos_adicionados += 1
+        else:
+            cache_sessao[issn] = ('', issn)
+
+    if novos_adicionados > 0 and comentarios_file:
+        _salva_comentarios_sem_jcr(comentarios_map, comentarios_file)
+        print(
+            f"Base de comentários atualizada: +{novos_adicionados} periódico(s) "
+            f"salvo(s) em '{comentarios_file}'."
+        )
+
+    chaves = []
+    comentarios_linhas = []
+    for issn, journal in zip(sem_jcr['ISSN_NORM'], sem_jcr['JOURNAL']):
+        if not issn:
+            chaves.append('SEM_ISSN::' + _normaliza_texto_chave(journal))
+            comentarios_linhas.append('ISSN não informado no Lattes')
+        elif issn in comentarios_map:
+            info = comentarios_map[issn]
+            chaves.append(info.get('ISSN_L') or issn)
+            comentarios_linhas.append(info.get('COMENTARIO', ''))
+        elif issn in cache_sessao:
+            com, issn_l = cache_sessao[issn]
+            chaves.append(issn_l or issn)
+            comentarios_linhas.append(com)
+        else:
+            chaves.append(issn)
+            comentarios_linhas.append('')
+
+    sem_jcr['CHAVE_PERIODICO'] = chaves
+    sem_jcr['COMENTARIOS'] = comentarios_linhas
+
     df_sem_jcr = (
-        sem_jcr.groupby(['ISSN_NORM', 'JOURNAL', 'SITUACAO_JCR'], dropna=False)
+        sem_jcr.groupby(['CHAVE_PERIODICO', 'SITUACAO_JCR'], dropna=False)
         .agg(
+            ISSN=('ISSN_NORM', lambda s: ' / '.join(sorted({x for x in s if x}))),
+            JOURNAL=('JOURNAL', lambda s: s.mode().iloc[0] if not s.mode().empty else s.iloc[0]),
             PUBS_DOCENTES=('TITLE', 'count'),
-            ARTIGOS_UNICOS=('TITLE', 'nunique'),
+            ARTIGOS_UNICOS=('TITLE_NORM', 'nunique'),
+            COMENTARIOS=('COMENTARIOS', lambda s: next((x for x in s if x), '')),
         )
         .reset_index()
-        .rename(columns={'ISSN_NORM': 'ISSN'})
         .sort_values(by=['PUBS_DOCENTES', 'JOURNAL'], ascending=[False, True])
+        .reset_index(drop=True)
     )
     df_sem_jcr[colunas].to_excel(filepath, index=False)
 
 
-def gera_planilha_periodicos_jcr_inferior(artigos_na_faixa_de_anos, jcr_minimo, filepath):
-    """Gera planilha .xlsx listando periódicos com JCR cadastrado mas inferior ao limiar."""
+def _normaliza_texto_chave(texto):
+    """Normaliza título/nome de periódico para deduplicação (maiúsculas e espaços simples)."""
+    if pd.isna(texto):
+        return ''
+    return re.sub(r'\s+', ' ', re.sub(r'[^A-Z0-9]+', ' ', str(texto).upper())).strip()
+
+
+def gera_planilha_periodicos_jcr_inferior(
+    artigos_na_faixa_de_anos,
+    jcr_minimo,
+    filepath,
+    mapa_jcr_meta=None,
+):
+    """Gera planilha .xlsx listando periódicos com JCR cadastrado mas inferior ao limiar (unificados por periódico)."""
     jcr_baixo = artigos_na_faixa_de_anos[
         (artigos_na_faixa_de_anos['JCR'] != -99.0)
         & (artigos_na_faixa_de_anos['JCR'] < jcr_minimo)
@@ -363,15 +621,33 @@ def gera_planilha_periodicos_jcr_inferior(artigos_na_faixa_de_anos, jcr_minimo, 
         return
 
     jcr_baixo['ISSN_NORM'] = jcr_baixo['ISSN'].apply(normaliza_issn)
+    jcr_baixo['TITLE_NORM'] = jcr_baixo['TITLE'].apply(_normaliza_texto_chave)
+
+    chaves = []
+    nomes_canonicos = []
+    for issn_norm, journal in zip(jcr_baixo['ISSN_NORM'], jcr_baixo['JOURNAL']):
+        meta = mapa_jcr_meta.get(issn_norm) if mapa_jcr_meta else None
+        if meta and meta.get('CHAVE'):
+            chaves.append(meta['CHAVE'])
+            nomes_canonicos.append(meta.get('JOURNAL') or str(journal).strip())
+        else:
+            chaves.append(_normaliza_texto_chave(journal) or issn_norm)
+            nomes_canonicos.append(str(journal).strip())
+
+    jcr_baixo['CHAVE_PERIODICO'] = chaves
+    jcr_baixo['JOURNAL_CANON'] = nomes_canonicos
+
     df_jcr_baixo = (
-        jcr_baixo.groupby(['ISSN_NORM', 'JOURNAL', 'JCR'], dropna=False)
+        jcr_baixo.groupby(['CHAVE_PERIODICO', 'JCR'], dropna=False)
         .agg(
+            ISSN=('ISSN_NORM', lambda s: ' / '.join(sorted({x for x in s if x}))),
+            JOURNAL=('JOURNAL_CANON', lambda s: s.mode().iloc[0] if not s.mode().empty else s.iloc[0]),
             PUBS_DOCENTES=('TITLE', 'count'),
-            ARTIGOS_UNICOS=('TITLE', 'nunique'),
+            ARTIGOS_UNICOS=('TITLE_NORM', 'nunique'),
         )
         .reset_index()
-        .rename(columns={'ISSN_NORM': 'ISSN'})
         .sort_values(by=['PUBS_DOCENTES', 'JCR', 'JOURNAL'], ascending=[False, False, True])
+        .reset_index(drop=True)
     )
     df_jcr_baixo[colunas].to_excel(filepath, index=False)
 
@@ -422,6 +698,8 @@ def credenciamento_ppgee(
     jcr_file='./jcr_qualis/jcr_2025',
     jcr_minimo=1.5,
     pd_limite=2.0,
+    comentarios_file='./ppgee_data/periodicos_sem_jcr_comentarios.csv',
+    consultar_openalex=True,
 ):
     # ===========================================================================
     # Computa o índice pd para o credenciamento docente no PPGEE conforme a
@@ -434,8 +712,8 @@ def credenciamento_ppgee(
     os.makedirs(dir_base, exist_ok=True)
     lsyear_limits = yearlimit_forfilter()
 
-    # Carrega a tabela JCR normalizada (ISSNs com 8 dígitos e escala decimal corrigida)
-    mapa_jcr = carrega_tabela_jcr(jcr_file)
+    # Carrega a tabela JCR normalizada e metadados canônicos (ISSN/eISSN + nome oficial)
+    mapa_jcr, mapa_jcr_meta = carrega_tabela_jcr_com_metadados(jcr_file)
 
     # Remove arquivos .xlsx antigos no diretório de credenciamento
     for ff in glob.glob(dir_base + '*.xlsx'):
@@ -469,11 +747,14 @@ def credenciamento_ppgee(
                 artigos_na_faixa_de_anos,
                 mapa_jcr,
                 dir_base + 'periodicos_sem_jcr.xlsx',
+                comentarios_file=comentarios_file,
+                consultar_openalex=consultar_openalex,
             )
             gera_planilha_periodicos_jcr_inferior(
                 artigos_na_faixa_de_anos,
                 jcr_minimo,
                 dir_base + 'periodicos_jcr_inferior.xlsx',
+                mapa_jcr_meta=mapa_jcr_meta,
             )
 
         patentes_na_faixa_de_anos = get_patentes_faixa_anos_com_duplicados(
